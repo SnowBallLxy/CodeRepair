@@ -1,0 +1,30 @@
+timing:
+  max_steps: 110000
+
+data:
+#  size:2177271
+  name: deepfix-multi-err
+  task: err-compiler
+  splits:
+    train:
+      format: multimsg
+      paths: [../data/err-data-multi-err-nmlz/bin0/*/*,
+              ../data/err-data-multi-err-nmlz/bin1/*/*,
+              ../data/err-data-multi-err-nmlz/bin2/*/*,
+              ../data/err-data-multi-err-nmlz/bin3/*/* ]
+      shuffle: true
+    dev:
+#      format: vanilla
+#      path: ../data/err-dev-compiler--for-deepfix/err-dev.2000.jsonl
+      format: multimsg
+      paths: [ ../data/err-data-multi-err-nmlz/dev/*/* ]
+      shuffle: true
+    test:
+#      format: vanilla
+#      path: ../data/err-dev-compiler--for-deepfix/err-dev.2000.jsonl
+      format: multimsg
+      paths: [ ../data/err-data-multi-err-nmlz/bin4/*/* ]
+      shuffle: true
+  vocab:
+    path: ../data/err-vocab-multi-err-nmlz/combined.vocab
+    min_freq: 2
