@@ -1,0 +1,40 @@
+train:
+  test_batch_size: 1
+
+model:
+  name: err-localize-edit
+  type: code_only
+  line: combo
+  dropout: 0.1
+  tok_embed:
+    dim: 64
+  transformer:
+    nhead: 16
+    ffn_hid_dim: 512
+    encoder_layers: 8
+    decoder_layers: 8
+  tok_seq_embed:
+    lstm_dim: 200
+    lstm_layers: 4
+  pos_embed:
+    dim: 50    # must be divisible by 2
+  combo_mlp:
+    out_dim: 200
+    hidden_dims: [200]
+  line_seq_embed:
+    lstm_dim: 200
+    lstm_layers: 2
+  final_mlp:
+    out_dim: 2
+    hidden_dims: [200]
+    add_residual: true
+  struct_mlp:
+    out_dim: 1
+    hidden_dims: [ 512,64 ]
+    add_residual: true
+  stmt_mlp:
+    out_dim: 2
+    hidden_dims: [ 512,64 ]
+    add_residual: true
+  decoder_attend_all: true   #decoder attend to all (code, compiler msg, text)
+  graph: 2

@@ -143,32 +143,7 @@ def generate_square_subsequent_mask(sz):
     mask = mask.float().masked_fill(mask == 0, float('-inf')).masked_fill(mask == 1, float(0.0))
     return mask
 
-def positional_encoding_line(self, err_linenos, num_lines):
-    """
-            Return the positional embedding tensor.
-            Args:
-                err_linenos: (batch,)
-                    List of ints indicating the error line.
-                    Each value x satisfies 0 <= x < num_lines.
-                num_lines: int
-            Returns:
-                (batch, num_lines, pos_embed_dim)
-            """
-    batch_size = len(err_linenos)
-    err_linenos = torch.tensor(err_linenos)
 
-    # offsets: (batch, num_lines)
-    # yay broadcasting magic
-    offsets = torch.arange(num_lines).unsqueeze(0) - err_linenos.unsqueeze(1)
-    offsets = try_gpu(offsets.float())
-
-    # Build arguments for sine and cosine
-    coeffs = try_gpu(torch.arange(self.pos_embed_dim / 2.))
-    coeffs = torch.pow(10000., - coeffs / self.pos_embed_dim)
-    # (batch, num_lines, pos_embed_dim / 2)
-    arguments = offsets.unsqueeze(2) * coeffs
-    result = torch.cat([torch.sin(arguments), torch.cos(arguments)], dim=2)
-    return result
 
 def create_mask_src(src):
     src_seq_len = src.shape[0]
@@ -206,7 +181,7 @@ class ErrLocalizeEditModel(Model):
 
 
         ###### transformer ######
-        self.positional_encoding=PositionalEncoding(c_model.tok_embed.dim,dropout=self.dropout)
+        self.positional_encoding=PositionalEncoding(c_model.tok_embed.dim,dropout=c_model.dropout)
         self.transformer = Transformer(d_model=c_model.tok_embed.dim,
                                        nhead=c_model.transformer.nhead,
                                        num_encoder_layers=c_model.transformer.encoder_layers,
@@ -214,7 +189,12 @@ class ErrLocalizeEditModel(Model):
                                        dim_feedforward=c_model.transformer.ffn_hid_dim,
                                        dropout=0.1)
         self.generator = nn.Linear(c_model.tok_embed.dim, len(meta.vocab))
-
+        ##To combine positional encoding and tranformer output
+        combo_mlp_parts_pos_enc = []
+        combo_mlp_parts_pos_enc.append(nn.Dropout(c_model.dropout))
+        combo_mlp_parts_pos_enc.append(nn.Linear(c_model.tok_embed.dim + c_model.pos_embed.dim, c_model.tok_embed.dim))
+        combo_mlp_parts_pos_enc.append(nn.ReLU())
+        self.combo_mlp_pos_enc = nn.Sequential(*combo_mlp_parts_pos_enc)
         ######Sturcture Localize part ######
         self.add_residual = c_model.struct_mlp.get_('add_residual')
 
@@ -299,14 +279,19 @@ class ErrLocalizeEditModel(Model):
         _, _, _msg_slen, _ = msg_wembs.size()
         # transformer encoding1
         code_wembs = code_wembs.view(_b_size, _num_lines, _true_slen, _wembdim)
+        pos_embeds = self.positional_encoding_line(err_linenos, _num_lines)  # (batch, num_lines, posdim)
+        pos_embeds = pos_embeds.unsqueeze(2).repeat(1, 1, _true_slen, 1)  # (batch, num_lines, true_slen, posdim)
+        code_wembs = self.combo_mlp_pos_enc(torch.cat([code_wembs, pos_embeds], dim=3))
         code_out = self.encode_stuff_for_transformer(code_indices, code_wembs, self.transformer.encoder)
         torch.cuda.empty_cache()
         line_vec = code_out[:, :, 0, :]
+        # line_vec = torch.mean(code_out, dim=2)
         all_enc_stuff = [code_out,line_vec]
         if self.c_model.type == "code_compiler" or self.c_model.type == "code_compiler_context":
             msg_wembs = msg_wembs.view(_b_size, _num_lines, _true_slen, _wembdim)
             msg_out = self.encode_stuff_for_transformer(msg_indices, msg_wembs, self.transformer.encoder)
-            msg_vec = msg_out[:, :, 0, :]
+            msg_vec = torch.mean(msg_out, dim=2)
+            msg_out = torch.cat([msg_out[:,:,0,:].unsqueeze(2),torch.mean(msg_out[:,:,1:,:], dim=2).unsqueeze(2)], dim=2)
             all_enc_stuff+=[msg_out,msg_vec]
         torch.cuda.empty_cache()
         if self.c_model.type == "code_compiler_context":
@@ -335,21 +320,24 @@ class ErrLocalizeEditModel(Model):
                 context_out.append(torch.cat(context_out_sub, dim=0).unsqueeze(0))
             context_vec = torch.cat(context_vec, dim=0)
             context_out = torch.cat(context_out, dim=0)
+            context_out = torch.cat(
+                [context_out[:, :, 0, :].unsqueeze(2), torch.mean(context_out[:, :, 1:, :], dim=2).unsqueeze(2)], dim=2)
             all_enc_stuff +=[context_out,context_vec]
-        all_enc_stuff+=[gold_code_line_stuff,gold_slen,code_indices, code_wembs]
+
+        all_enc_stuff+=[gold_code_line_stuff,gold_slen,code_indices, code_wembs ,code_stuff]
 
 
         return all_enc_stuff
 
     def forward_localize_transformer(self, batch, all_enc_stuff):
         if self.c_model.type == "code_only":
-            code_out,line_vec,gold_code_line_stuff,gold_slen,code_indices, code_wembs= all_enc_stuff
+            code_out,line_vec,gold_code_line_stuff,gold_slen,code_indices, code_wembs,code_stuff= all_enc_stuff
             final_input = line_vec
         elif self.c_model.type == "code_compiler":
-            code_out,line_vec,msg_out,msg_vec,gold_code_line_stuff,gold_slen,code_indices, code_wembs= all_enc_stuff
+            code_out,line_vec,msg_out,msg_vec,gold_code_line_stuff,gold_slen,code_indices, code_wembs,code_stuff= all_enc_stuff
             final_input = torch.cat([line_vec, msg_vec], dim=2)
         elif self.c_model.type == "code_compiler_context": #"code_compiler_text"
-            code_out,line_vec,msg_out,msg_vec,context_out,context_vec,gold_code_line_stuff,gold_slen,code_indices, code_wembs= all_enc_stuff
+            code_out,line_vec,msg_out,msg_vec,context_out,context_vec,gold_code_line_stuff,gold_slen,code_indices, code_wembs,code_stuff= all_enc_stuff
             final_input = torch.cat([line_vec, msg_vec, context_vec], dim=2)
         struct_out = self.struct_mlp(final_input).squeeze(2)
 
@@ -376,14 +364,16 @@ class ErrLocalizeEditModel(Model):
         #                       tgt_key_padding_mask=tgt_key_padding_mask,
         #                       memory_key_padding_mask=memory_key_padding_mask)
         if self.c_model.type == "code_only":
-            code_out, line_vec, gold_code_line_stuff, gold_slen ,code_indices, code_wembs= all_enc_stuff
+            code_out, line_vec, gold_code_line_stuff, gold_slen ,code_indices, code_wembs,code_stuff= all_enc_stuff
             final_input = code_out
         elif self.c_model.type == "code_compiler":
-            code_out, line_vec, msg_out, msg_vec, gold_code_line_stuff, gold_slen ,code_indices, code_wembs= all_enc_stuff
+            code_out, line_vec, msg_out, msg_vec, gold_code_line_stuff, gold_slen ,code_indices, code_wembs,code_stuff= all_enc_stuff
             final_input = torch.cat([code_out, msg_out], dim=2)
+            code_indices = self.get_memory_len(code_stuff, code_indices.size()[2], 2)
         elif self.c_model.type == "code_compiler_context":  # "code_compiler_text"
-            code_out, line_vec, msg_out, msg_vec, context_out, context_vec, gold_code_line_stuff, gold_slen ,code_indices, code_wembs= all_enc_stuff
+            code_out, line_vec, msg_out, msg_vec, context_out, context_vec, gold_code_line_stuff, gold_slen ,code_indices, code_wembs,code_stuff= all_enc_stuff
             final_input = torch.cat([code_out, msg_out, context_out], dim=2)
+            code_indices = self.get_memory_len(code_stuff, code_indices.size()[2], 4)
         # final_input = torch.cat([code_out, msg_out, context_out], dim=2)
         # final_input = torch.cat([code_out, msg_out], dim=2)
         gold_indices, gold_wembs = self.embed_stuff_for_wembs(gold_code_line_stuff, gold_slen)
@@ -399,6 +389,7 @@ class ErrLocalizeEditModel(Model):
             gold_linenos.append(ex.edit_linenos)
         gold_linenos = try_gpu(torch.tensor(gold_linenos))
         gold_linenos_onehot = gold_linenos.unsqueeze(2).float()
+
         src=(code_indices * gold_linenos_onehot).sum(dim=1, keepdim=False).transpose(0, 1)
         src_mask, src_padding_mask = create_mask_src(src)
         memory=(final_input * gold_linenos_onehot.unsqueeze(3)).sum(dim=1, keepdim=False).transpose(0, 1)# (batch, num_lines)
@@ -1357,7 +1348,45 @@ class ErrLocalizeEditModel(Model):
         embedded_tokens = embedded_tokens.view(_b_size, -1, _seqlen_, _dim_).squeeze(1) #(batch, seqlen, dim) or (batch, num_lines, seqlen, dim)
 
         return padded_token_indices.contiguous(), embedded_tokens.contiguous()
+    def get_memory_len(self, stuff, true_slen ,n):
+        """
+        Embed the sequences.
+        """
+        def pad_sequence_with_length(sequences, true_slen, batch_first=False, padding_value=0):
+            max_size = sequences[0].size()
+            trailing_dims = max_size[1:]
+            max_len = max([s.size(0) for s in sequences])
+            max_len = max_len if true_slen==0 else true_slen+n
+            if batch_first:
+                out_dims = (len(sequences), max_len) + trailing_dims
+            else:
+                out_dims = (max_len, len(sequences)) + trailing_dims
+            out_tensor = sequences[0].data.new(*out_dims).fill_(padding_value)
+            for i, tensor in enumerate(sequences):
+                length = tensor.size(0)
+                # use index notation to prevent duplicate references to the tensor
+                if batch_first:
+                    out_tensor[i, :length, ...] = tensor
+                else:
+                    out_tensor[:length, i, ...] = tensor
+            return out_tensor
 
+        _b_size = len(stuff)
+        tab=[UNK_INDEX]*n
+        if isinstance(stuff[0][0], list): #2d
+            all_seq_indices = []
+            for batch in stuff:
+                for seq in batch:
+                    token_indices = [BOS_INDEX] + seq +tab +[EOS_INDEX]
+                    token_indices = torch.tensor(token_indices).cuda()
+                    all_seq_indices.append(token_indices)
+            padded_token_indices = pad_sequence_with_length(all_seq_indices, true_slen) #(seq_len, batch * num_lines)
+
+        _seqlen_, _b_ = padded_token_indices.size()
+        padded_token_indices = padded_token_indices.transpose(0,1) #(`batch`, seqlen)
+        padded_token_indices = padded_token_indices.view(_b_size, -1, _seqlen_).squeeze(1) #(batch, seqlen) or (batch, num_lines, seqlen)
+
+        return padded_token_indices.contiguous()
     def encode_stuff_for_transformer(self, inp_indices, inp_wembs, seq_embedder):
         """
         Embed the sequences.
@@ -1422,35 +1451,33 @@ class ErrLocalizeEditModel(Model):
 
         return lstm_out_h, lstm_out_c, lstm_output
 
+    def positional_encoding_line(self, err_linenos, num_lines):
+        """
+                Return the positional embedding tensor.
+                Args:
+                    err_linenos: (batch,)
+                        List of ints indicating the error line.
+                        Each value x satisfies 0 <= x < num_lines.
+                    num_lines: int
+                Returns:
+                    (batch, num_lines, pos_embed_dim)
+                """
+        batch_size = len(err_linenos)
+        err_linenos = torch.zeros(batch_size)
 
+        # offsets: (batch, num_lines)
+        # yay broadcasting magic
+        offsets = torch.arange(num_lines).unsqueeze(0) - err_linenos.unsqueeze(1)
+        offsets = try_gpu(offsets.float())
 
-    # def positional_encoding(self, err_linenos, num_lines):
-    #     """
-    #     Return the positional embedding tensor.
-    #
-    #     Args:
-    #         err_linenos: (batch,)
-    #             List of ints indicating the error line.
-    #             Each value x satisfies 0 <= x < num_lines.
-    #         num_lines: int
-    #     Returns:
-    #         (batch, num_lines, pos_embed_dim)
-    #     """
-    #     batch_size = len(err_linenos)
-    #     err_linenos = torch.tensor(err_linenos)
-    #
-    #     # offsets: (batch, num_lines)
-    #     # yay broadcasting magic
-    #     offsets = torch.arange(num_lines).unsqueeze(0) - err_linenos.unsqueeze(1)
-    #     offsets = try_gpu(offsets.float())
-    #
-    #     # Build arguments for sine and cosine
-    #     coeffs = try_gpu(torch.arange(self.pos_embed_dim / 2.))
-    #     coeffs = torch.pow(10000., - coeffs / self.pos_embed_dim)
-    #     # (batch, num_lines, pos_embed_dim / 2)
-    #     arguments = offsets.unsqueeze(2) * coeffs
-    #     result = torch.cat([torch.sin(arguments), torch.cos(arguments)], dim=2)
-    #     return result
+        # Build arguments for sine and cosine
+        coeffs = try_gpu(torch.arange(self.pos_embed_dim / 2.))
+        coeffs = torch.pow(10000., - coeffs / self.pos_embed_dim)
+        # (batch, num_lines, pos_embed_dim / 2)
+        arguments = offsets.unsqueeze(2) * coeffs
+        result = torch.cat([torch.sin(arguments), torch.cos(arguments)], dim=2)
+        return result
+
 
     def get_loss_localization(self, logit, label, batch):
         """
@@ -1478,10 +1505,11 @@ class ErrLocalizeEditModel(Model):
         return loss
 
     def get_loss_edit_trans(self,logit_edit, label_edit):
-        cross=torch.nn.CrossEntropyLoss(ignore_index=PAD_INDEX)
+        cross=torch.nn.CrossEntropyLoss(ignore_index=PAD_INDEX,reduction='sum')
         # logit_edit=logit_edit.transpose(1, 2)
         logit_edit = logit_edit.reshape(-1, logit_edit.shape[-1])
         label_edit = label_edit.reshape(-1)
+
         return cross(logit_edit,label_edit)
 
     def get_loss_edit(self, dec_output, padded_gold_code_line, batch, force_copy_loss=None):

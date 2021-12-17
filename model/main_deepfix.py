@@ -41,7 +41,7 @@ def main():
             help='Load a GPU-trained model on CPU')
     parser.add_argument('-G', '--gpu',default='4,5,6,7',
             help='choose GPU')
-    parser.add_argument('action', choices=['train', 'test', 'test_all','server'])
+    parser.add_argument('action', choices=['pretrain','train', 'test', 'test_all','test_compile','server'])
     parser.add_argument('configs', nargs='+',
             help='Config JSON or YAML files')
     args = parser.parse_args()
@@ -64,10 +64,14 @@ def main():
     )
     if args.action == 'train':
         experiment.train()
+    elif args.action == 'pretrain':
+        experiment.pretrain()
     elif args.action == 'test':
         experiment.test()
     elif args.action == 'test_all':
         experiment.test_all()
+    elif args.action == 'test_compile':
+        experiment.test_compile()
     elif args.action == 'server':
         experiment.serve(args.port)
     else:

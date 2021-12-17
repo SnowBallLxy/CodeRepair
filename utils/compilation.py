@@ -39,7 +39,6 @@ def compile_code(ARGS, code, probid, subid, compile_only=False):
         process = subprocess.run(command, shell=True, timeout=ARGS.gcc_timeout, stderr=subprocess.PIPE)
     except subprocess.TimeoutExpired:
         return "g++ timeout!"
-
     if process.returncode == 0:
         return None
     else:
@@ -58,7 +57,7 @@ def compile_check(ARGS, code, probid, subid, iter_count):
     """
     unique_id = probid + "-" + subid
     # generate c++
-    compile_errors = compile_code(ARGS, code, probid, subid)
+    compile_errors = compile_code(ARGS, code, probid, subid,True)
     cleanup_simple(unique_id)
     if compile_errors is not None:
         return pass_test.none, err.compile_err, compile_errors

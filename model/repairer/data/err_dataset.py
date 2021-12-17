@@ -9,7 +9,7 @@ np.random.seed(73619)
 from repairer.data.base import Dataset
 from repairer.data.err_example import ErrExample, CodeLine, ErrLine
 from repairer.utils import (
-    batch_iter, PAD, PAD_INDEX, UNK, UNK_INDEX, BOS, BOS_INDEX, EOS, EOS_INDEX,
+    batch_iter, PAD, PAD_INDEX, UNK, UNK_INDEX, BOS, BOS_INDEX, EOS, EOS_INDEX,SEP, SEP_INDEX,
     tokenize_err_msg,
 )
 
@@ -137,7 +137,7 @@ class ErrDataset(Dataset):
             self.vocab = meta.vocab[:]
         else:
             print('Initialize vocab ...')
-            self.vocab = [PAD, UNK, BOS, EOS]
+            self.vocab = [PAD, UNK, BOS, EOS, SEP]
             with open(config.data.vocab.path) as fin:
                 self.vocab += json.load(fin).keys()
             meta.vocab = self.vocab[:]
@@ -282,7 +282,7 @@ class ErrDataset(Dataset):
                     #     stats.accuracy_repair += 1
                 pred_label_edit = pred_label
             if fout:
-                fout.writerow([gold_label == pred_label,ex.actionlist[str(lidx)],"".join(ex.src_code_line[lidx]),gold_label,pred_label])
+                fout.writerow([gold_label == pred_label,ex.info['probid']+'-'+ex.info['subid'],lidx,ex.actionlist[str(lidx)]," ".join(ex.src_code_line[lidx]),gold_label,pred_label])
             # if fout:
             #     _pred_label = [pred_label_localize, pred_label_edit]
             #     _logit = [logit_localize[i].tolist(), logit_edit1[i].tolist()]
@@ -376,14 +376,8 @@ class MultiMsgErrData(object):
                         self.uniqueid_to_avoid[_uniqueid] += 1
 
         ## To avoid big file
-        _big_files_info_path = "../data/programs_with_line_of_length_over_80toks.txt"
-        self.uniqueid_big_file = defaultdict(int)
-        with open(_big_files_info_path) as in_f:
-            lines = in_f.readlines()
-            assert len(lines) > 0
-            for line in lines:
-                _uniqueid = "-".join(line.strip().rstrip(".json").split("-")[1:])
-                self.uniqueid_big_file[_uniqueid] += 1
+        _big_files_info_path = "../data/too_big.json"
+        self.uniqueid_big_file = set(json.load(open(_big_files_info_path,'r')))
 
         self.filenames = []
         self.orig_err_count = 0
@@ -428,6 +422,7 @@ class MultiMsgErrData(object):
         if "err-data-compiler-deepfix-normalized" in filename: return True
         if "err-data-multi-err-nmlz" in filename: return True
         if "class-deepfix" in filename: return True
+        if "err-data-multi-err-codeforce" in filename: return True
         return False
     def overlap_w_test(self, filename):
         bfname = os.path.basename(filename)
@@ -437,8 +432,7 @@ class MultiMsgErrData(object):
         else:
             return False
     def is_too_big(self, filename):
-        bfname = os.path.basename(filename)
-        _uniqueid = "-".join(bfname.rstrip(".json").split("-")[1:]) #e.g. 214A-48303922
+        _uniqueid = "/".join(filename.split('/')[-2:])#e.g. 214A-48303922
         return  _uniqueid in self.uniqueid_big_file
 
 
@@ -582,6 +576,16 @@ class MultiMsgFileIter(object):
             if len(_msg) > 80:
                 self.next_index += 1
                 continue
+            idx = 0
+            msg_len_sub=0
+            for i in range(len(self.code_lines)):
+                msg_len_sub += len(err_line[idx].msg)
+                if i == err_line[idx].lineno:
+                    if idx + 1 < len(err_line):
+                        idx += 1
+            if msg_len_sub>450:
+                self.next_index += 1
+                continue
             ## mutate lines
 
             mod_code_lines = self.code_lines[:]
@@ -601,10 +605,6 @@ class MultiMsgFileIter(object):
             # lidx = np.random.choice(self.non_dummy_lidxs)
             # if lidx not in mod_line_list:
             #     mod_line_list.append(lidx)
-            #     code_ = self.code_lines[lidx].code
-            #     assert isinstance(code_, list)
-            #     code_ = " ".join(code_)
-            #     mod_code_list.append(code_)
             gold_lines_type = []
             for i in range(len(mod_code_lines)):
                 gold_lines_type.append([1,0])
@@ -619,9 +619,10 @@ class MultiMsgFileIter(object):
             edit_indicators = [0] * len(mod_code_lines)
             if len(mod_line_list)!=0:
                 ml = mod_line_list[0]
+                # ml = np.random.choice(mod_line_list)
                 edit_indicators[ml] = 1
-            ex = ErrExample(mod_code_lines, err_line, self.info, ml_indicators, edit_indicators, struct_indicators,self.code_lines, self.config_top,gold_type=gold_lines_type,vars=dict(zip(self.vars.values(),self.vars.keys())))
-            ex.get_property(action_list)
+            ex = ErrExample(mod_code_lines, err_line, self.info, ml_indicators, edit_indicators, struct_indicators,self.code_lines, self.config_top,gold_type=gold_lines_type,vars=dict(zip(self.vars.values(),self.vars.keys())),action_list=action_list)
+            ex.get_property()
             ex.add_idxs(self.dataset.vocab_x)
             examples.append(ex)
 
@@ -921,9 +922,12 @@ class VanillaErrData(object):
                     np.random.shuffle(gold_linenos_list)
 
                     gold_linenos_onehot = [0] * len(ex.gold_linenos)
-                    gold_linenos_onehot[gold_linenos_list[0]] = 1
+
+                    # gold_linenos_onehot[gold_linenos_list[0]] = 1
+                    gold_linenos_onehot[np.random.choice(gold_linenos_list)] = 1
                     ex.edit_linenos = gold_linenos_onehot
-                    ex.add_idxs(dataset.vocab_x)
+                    # ex.get_property()
+                    # ex.add_idxs(dataset.vocab_x)
                     self.data.append(ex)
 
         if self.shuffle:

@@ -1,5 +1,5 @@
 timing:
-  max_steps: 110000
+  max_steps: 220000
 
 data:
 #  size:2177271
@@ -16,15 +16,16 @@ data:
     dev:
 #      format: vanilla
 #      path: ../data/err-dev-compiler--for-deepfix/err-dev.2000.jsonl
-      format: multimsg
-      paths: [ ../data/err-data-multi-err-nmlz/dev/*/* ]
+      format: vanilla
+      path: ../data/err-dev-multi-err-nmlz/err-dev.1000.jsonl
       shuffle: true
     test:
-#      format: vanilla
-#      path: ../data/err-dev-compiler--for-deepfix/err-dev.2000.jsonl
-      format: multimsg
-      paths: [ ../data/err-data-multi-err-nmlz/bin4/*/* ]
+      format: vanilla
+      path: ../data/err-dev-multi-err-nmlz/err-dev.10000.jsonl
       shuffle: true
+#      format: multimsg
+#      paths: [ ../data/err-data-multi-err-nmlz/bin4/*/* ]
+#      shuffle: true
   vocab:
     path: ../data/err-vocab-multi-err-nmlz/combined.vocab
     min_freq: 2

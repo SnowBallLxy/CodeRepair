@@ -118,8 +118,8 @@ def process(i,json_set):
         json.dump(raw_obj, open(new_path, 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
 
 
-raw_path='.'+os.sep+'err-data-multi-err'
-data_path='.'+os.sep+'err-data-multi-err-nmlz'
+raw_path='.'+os.sep+'err-data-multi-err-codeforce'
+data_path='.'+os.sep+'err-data-multi-err-codeforce-nmlz'
 # vocab_path='.'+os.sep+'err_vocab_deepfix'
 
 
@@ -127,7 +127,7 @@ data_path='.'+os.sep+'err-data-multi-err-nmlz'
 if __name__ == '__main__':
     if not os.path.exists(data_path):
         os.mkdir(data_path)
-    raw_set=glob.glob(raw_path+'/*/*/*.json')
+    raw_set=glob.glob(raw_path+'/*/*.json')
     action_key=[]
     oneline=0
     other=0
@@ -146,7 +146,7 @@ if __name__ == '__main__':
             os.mkdir(data_path + os.sep + binname)
         if not os.path.exists(data_path + os.sep + binname + os.sep + probname):
             os.mkdir(data_path + os.sep + binname + os.sep + probname)
-    job_num=16
+    job_num=1
     devide_list=[[] for i in range(job_num)]
     for i,item in enumerate(raw_set):
         devide_list[i%job_num].append(item)

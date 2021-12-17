@@ -18,7 +18,8 @@ BOS = '<BOS>'
 BOS_INDEX = 2
 EOS = '<EOS>'
 EOS_INDEX = 3
-
+SEP = '<SEP>'
+SEP_INDEX = 4
 
 ################################
 # Statistics
@@ -95,7 +96,7 @@ class Stats(object):
 
     __str__ = __repr__
 
-    def log(self, tb_logger, step, prefix='', ignore_grad_norm=False):
+    def  log(self, tb_logger, step, prefix='', ignore_grad_norm=False):
         """Log to TensorBoard."""
         n = float(self.n)
         n_batches = float(self.n_batches)
